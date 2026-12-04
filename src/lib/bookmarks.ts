@@ -275,3 +275,19 @@ export function clearBookmarks(
 export function formatBookmark(bookmark: Bookmark): string {
   return `${bookmark.url}${SEPARATOR}${bookmark.slug}`;
 }
+
+export function filterBookmarks(
+  bookmarks: readonly Bookmark[],
+  query: string,
+): Bookmark[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return [...bookmarks];
+  }
+
+  return bookmarks.filter(
+    (bookmark) =>
+      bookmark.url.toLowerCase().includes(needle) ||
+      bookmark.slug.toLowerCase().includes(needle),
+  );
+}
