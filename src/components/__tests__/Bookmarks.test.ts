@@ -7,6 +7,7 @@ import {
   loadBookmarks,
   normalizeUrl,
   parseBookmarks,
+  saveBookmarks,
 } from '../../lib/bookmarks';
 
 function createMemoryStorage(initial?: Record<string, string>) {
@@ -123,9 +124,10 @@ describe('defensive storage loading', () => {
   });
 
   it('adds and reloads a bookmark using normalized URLs and "mona-" slugs', () => {
-    const storage = createMemoryStorage();
-    const res1 = addBookmark('www.example.com', storage);
-    const res2 = addBookmark('https://www.example.com', storage);
+    const storage1 = createMemoryStorage();
+    const storage2 = createMemoryStorage();
+    const res1 = addBookmark('www.example.com', storage1);
+    const res2 = addBookmark('https://www.example.com', storage2);
 
     expect(res1.ok).toBe(true);
     expect(res2.ok).toBe(true);
@@ -133,8 +135,49 @@ describe('defensive storage loading', () => {
       expect(res1.bookmark.url).toBe('https://www.example.com');
       expect(res2.bookmark.url).toBe('https://www.example.com');
       expect(res1.bookmark.slug).toMatch(/^mona-[0-9a-zA-Z]{4,}$/);
-      expect(loadBookmarks(storage)).toEqual([res1.bookmark, res2.bookmark]);
+      expect(loadBookmarks(storage1)).toEqual([res1.bookmark]);
+      expect(loadBookmarks(storage2)).toEqual([res2.bookmark]);
     }
+  });
+
+  it('reuses the existing bookmark and slug when re-adding the same normalized URL', () => {
+    const storage = createMemoryStorage();
+    const first = addBookmark('www.example.com', storage);
+    const second = addBookmark('https://www.example.com/', storage);
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (first.ok && second.ok) {
+      expect(first.duplicate).toBe(false);
+      expect(second.duplicate).toBe(true);
+      expect(second.bookmark).toEqual(first.bookmark);
+      expect(loadBookmarks(storage)).toEqual([first.bookmark]);
+    }
+  });
+
+  it('enforces slug uniqueness when loading and saving bookmarks', () => {
+    const raw = JSON.stringify([
+      { url: 'https://first.example', slug: 'mona-7fk2' },
+      { url: 'https://second.example', slug: 'mona-7fk2' },
+      { url: 'https://third.example', slug: 'mona-9abc' },
+    ]);
+
+    expect(parseBookmarks(raw)).toEqual([
+      { url: 'https://first.example', slug: 'mona-7fk2' },
+      { url: 'https://third.example', slug: 'mona-9abc' },
+    ]);
+
+    const storage = createMemoryStorage();
+    saveBookmarks(
+      [
+        { url: 'https://first.example', slug: 'mona-7fk2' },
+        { url: 'https://second.example', slug: 'mona-7fk2' },
+      ],
+      storage,
+    );
+    expect(loadBookmarks(storage)).toEqual([
+      { url: 'https://first.example', slug: 'mona-7fk2' },
+    ]);
   });
 });
 

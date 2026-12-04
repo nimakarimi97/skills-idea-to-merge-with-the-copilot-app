@@ -23,6 +23,7 @@
 </form>
 
 <p id="form-error" class="form-error" role="alert" hidden></p>
+<p id="form-status" class="form-status" role="status" aria-live="polite" hidden></p>
 
 <p class="hint">Paste a URL (with or without <code>https://</code>) and select <strong>Add bookmark</strong> to generate its short <code>mona-</code> slug.</p>
 
@@ -57,6 +58,7 @@
   }
 
   function showError(message: string): void {
+    clearStatus();
     const errorEl = document.getElementById('form-error');
     if (!errorEl) return;
     errorEl.textContent = message;
@@ -68,6 +70,35 @@
     if (!errorEl) return;
     errorEl.textContent = '';
     errorEl.hidden = true;
+  }
+
+  function showStatus(message: string): void {
+    const statusEl = document.getElementById('form-status');
+    if (!statusEl) return;
+    statusEl.textContent = message;
+    statusEl.hidden = false;
+  }
+
+  function clearStatus(): void {
+    const statusEl = document.getElementById('form-status');
+    if (!statusEl) return;
+    statusEl.textContent = '';
+    statusEl.hidden = true;
+  }
+
+  function highlightBookmark(slug: string): void {
+    const list = document.getElementById('bookmark-list');
+    if (!list) return;
+    for (const item of list.querySelectorAll('li.bookmark')) {
+      if (item instanceof HTMLElement && item.dataset.slug === slug) {
+        item.classList.add('highlighted');
+        item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        window.setTimeout(() => {
+          item.classList.remove('highlighted');
+        }, 2000);
+        break;
+      }
+    }
   }
 
   async function copySlug(slug: string, button: HTMLButtonElement): Promise<void> {
@@ -117,6 +148,7 @@
     for (const bookmark of bookmarks) {
       const li = document.createElement('li');
       li.className = 'bookmark';
+      li.dataset.slug = bookmark.slug;
 
       const entry = document.createElement('div');
       entry.className = 'bookmark-entry';
@@ -177,6 +209,7 @@
       event.preventDefault(); // Always keep first so errors never fall back to native reload.
       try {
         clearError();
+        clearStatus();
         const storage = getBrowserStorage();
         const result = addBookmark(urlInput?.value ?? '', storage);
         if (!result.ok) {
@@ -189,6 +222,10 @@
           urlInput.focus();
         }
         renderBookmarks(result.bookmarks);
+        if (result.duplicate) {
+          showStatus(`Already saved — reusing existing slug ${result.bookmark.slug}.`);
+          highlightBookmark(result.bookmark.slug);
+        }
       } catch {
         showError('Unable to save bookmark right now. Please try again.');
       }
@@ -196,12 +233,14 @@
 
     urlInput?.addEventListener('input', () => {
       clearError();
+      clearStatus();
     });
 
     clearAllButton?.addEventListener('click', () => {
       if (window.confirm('Clear all saved bookmarks?')) {
         clearBookmarks(getBrowserStorage());
         clearError();
+        clearStatus();
         renderBookmarks([]);
       }
     });

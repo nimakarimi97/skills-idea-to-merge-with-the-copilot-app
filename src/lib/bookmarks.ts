@@ -115,7 +115,16 @@ export function generateSlug(
     }
   }
 
-  return `${SLUG_PREFIX}${randomBase62(safeLength + 2)}`;
+  let fallbackLength = safeLength + 2;
+  while (true) {
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const slug = `${SLUG_PREFIX}${randomBase62(fallbackLength)}`;
+      if (!used.has(slug)) {
+        return slug;
+      }
+    }
+    fallbackLength += 1;
+  }
 }
 
 export function isValidSlug(value: unknown): value is string {
@@ -160,9 +169,11 @@ export function parseBookmarks(raw: string | null | undefined): Bookmark[] {
   }
 
   const valid: Bookmark[] = [];
+  const seenSlugs = new Set<string>();
   for (const item of parsed) {
     const bookmark = sanitizeBookmark(item);
-    if (bookmark) {
+    if (bookmark && !seenSlugs.has(bookmark.slug)) {
+      seenSlugs.add(bookmark.slug);
       valid.push(bookmark);
     }
   }
@@ -190,9 +201,11 @@ export function saveBookmarks(
   }
 
   const sanitized: Bookmark[] = [];
+  const seenSlugs = new Set<string>();
   for (const item of bookmarks) {
     const clean = sanitizeBookmark(item);
-    if (clean) {
+    if (clean && !seenSlugs.has(clean.slug)) {
+      seenSlugs.add(clean.slug);
       sanitized.push(clean);
     }
   }
@@ -206,7 +219,7 @@ export function saveBookmarks(
 }
 
 export type AddBookmarkResult =
-  | { ok: true; bookmark: Bookmark; bookmarks: Bookmark[] }
+  | { ok: true; bookmark: Bookmark; bookmarks: Bookmark[]; duplicate: boolean }
   | { ok: false; error: string };
 
 export function addBookmark(
@@ -222,12 +235,17 @@ export function addBookmark(
   }
 
   const existing = loadBookmarks(storage);
+  const duplicate = existing.find((item) => item.url === url);
+  if (duplicate) {
+    return { ok: true, bookmark: duplicate, bookmarks: existing, duplicate: true };
+  }
+
   const slug = generateSlug(existing.map((b) => b.slug));
   const bookmark: Bookmark = { url, slug };
   const next = [...existing, bookmark];
   saveBookmarks(next, storage);
 
-  return { ok: true, bookmark, bookmarks: next };
+  return { ok: true, bookmark, bookmarks: next, duplicate: false };
 }
 
 export function removeBookmark(
