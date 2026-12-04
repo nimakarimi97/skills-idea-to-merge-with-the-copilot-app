@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   STORAGE_KEY,
   addBookmark,
+  filterBookmarks,
   formatBookmark,
   generateSlug,
   loadBookmarks,
@@ -186,6 +187,29 @@ describe('formatBookmark', () => {
     expect(
       formatBookmark({ url: 'https://www.example.com', slug: 'mona-7fk2' }),
     ).toBe('https://www.example.com :: mona-7fk2');
+  });
+});
+
+describe('filterBookmarks', () => {
+  const sample = [
+    { url: 'https://github.com/features/copilot', slug: 'mona-7fk2' },
+    { url: 'https://docs.astro.build/en/getting-started/', slug: 'mona-Astro1' },
+    { url: 'https://example.com', slug: 'mona-9xyz' },
+  ];
+
+  it('returns all bookmarks when the query is empty or whitespace', () => {
+    expect(filterBookmarks(sample, '')).toEqual(sample);
+    expect(filterBookmarks(sample, '   ')).toEqual(sample);
+  });
+
+  it('filters case-insensitively by URL and mona- slug', () => {
+    expect(filterBookmarks(sample, 'COPILOT')).toEqual([sample[0]]);
+    expect(filterBookmarks(sample, 'mona-astro1')).toEqual([sample[1]]);
+    expect(filterBookmarks(sample, '9XYZ')).toEqual([sample[2]]);
+  });
+
+  it('returns an empty list when no bookmarks match', () => {
+    expect(filterBookmarks(sample, 'nonexistent')).toEqual([]);
   });
 });
 

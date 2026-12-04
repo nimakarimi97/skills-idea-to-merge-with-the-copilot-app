@@ -34,6 +34,22 @@
   <button id="clear-all" type="button" class="clear">Clear all</button>
 </div>
 
+<div id="filter-bar" class="filter-bar" hidden>
+  <label for="bookmark-filter" class="sr-only">Filter bookmarks by URL or slug</label>
+  <input
+    id="bookmark-filter"
+    name="filter"
+    type="search"
+    autocomplete="off"
+    spellcheck="false"
+    placeholder="Filter by URL or mona- slug..."
+    aria-controls="bookmark-list"
+  />
+  <span id="filter-status" class="filter-status" aria-live="polite"></span>
+</div>
+
+<p id="no-matches" class="empty" role="status" aria-live="polite" hidden></p>
+
 <ul id="bookmark-list" aria-label="Saved bookmarks" aria-live="polite"></ul>
 
 <script>
@@ -42,10 +58,13 @@
     SEPARATOR,
     addBookmark,
     clearBookmarks,
+    filterBookmarks,
     loadBookmarks,
     removeBookmark,
     type Bookmark,
   } from '../lib/bookmarks';
+
+  let savedBookmarks: Bookmark[] = [];
 
   function getBrowserStorage(): Storage | null {
     try {
@@ -135,17 +154,55 @@
     const list = document.getElementById('bookmark-list');
     const emptyState = document.getElementById('empty-state');
     const listHeader = document.getElementById('list-header');
+    const filterBar = document.getElementById('filter-bar');
+    const filterInput = document.getElementById('bookmark-filter') as HTMLInputElement | null;
+    const filterStatus = document.getElementById('filter-status');
+    const noMatches = document.getElementById('no-matches');
 
-    if (!list || !emptyState || !listHeader) {
+    if (!list || !emptyState || !listHeader || !filterBar || !noMatches) {
       return;
     }
 
     const hasBookmarks = bookmarks.length > 0;
     emptyState.hidden = hasBookmarks;
     listHeader.hidden = !hasBookmarks;
+    filterBar.hidden = !hasBookmarks;
+
+    if (!hasBookmarks) {
+      if (filterInput) {
+        filterInput.value = '';
+      }
+      if (filterStatus) {
+        filterStatus.textContent = '';
+      }
+      noMatches.textContent = '';
+      noMatches.hidden = true;
+      list.replaceChildren();
+      return;
+    }
+
+    const query = filterInput?.value ?? '';
+    const trimmedQuery = query.trim();
+    const visibleBookmarks = filterBookmarks(bookmarks, query);
+
+    if (filterStatus) {
+      filterStatus.textContent = trimmedQuery
+        ? `Showing ${visibleBookmarks.length} of ${bookmarks.length}`
+        : `${bookmarks.length} saved`;
+    }
+
+    if (visibleBookmarks.length === 0) {
+      noMatches.textContent = `No bookmarks match "${trimmedQuery}".`;
+      noMatches.hidden = false;
+      list.replaceChildren();
+      return;
+    }
+
+    noMatches.textContent = '';
+    noMatches.hidden = true;
 
     const fragment = document.createDocumentFragment();
-    for (const bookmark of bookmarks) {
+    for (const bookmark of visibleBookmarks) {
       const li = document.createElement('li');
       li.className = 'bookmark';
       li.dataset.slug = bookmark.slug;
@@ -188,8 +245,8 @@
       removeButton.textContent = 'Remove';
       removeButton.setAttribute('aria-label', `Remove ${bookmark.url}`);
       removeButton.addEventListener('click', () => {
-        const next = removeBookmark(bookmark.slug, getBrowserStorage());
-        renderBookmarks(next);
+        savedBookmarks = removeBookmark(bookmark.slug, getBrowserStorage());
+        renderBookmarks(savedBookmarks);
       });
 
       actions.append(copyButton, removeButton);
@@ -203,6 +260,7 @@
   function initBookmarks(): void {
     const form = document.getElementById('add-bookmark') as HTMLFormElement | null;
     const urlInput = document.getElementById('url') as HTMLInputElement | null;
+    const filterInput = document.getElementById('bookmark-filter') as HTMLInputElement | null;
     const clearAllButton = document.getElementById('clear-all');
 
     form?.addEventListener('submit', (event) => {
@@ -221,7 +279,15 @@
           urlInput.value = '';
           urlInput.focus();
         }
-        renderBookmarks(result.bookmarks);
+        savedBookmarks = result.bookmarks;
+        if (
+          filterInput &&
+          filterInput.value.trim() !== '' &&
+          filterBookmarks([result.bookmark], filterInput.value).length === 0
+        ) {
+          filterInput.value = '';
+        }
+        renderBookmarks(savedBookmarks);
         if (result.duplicate) {
           showStatus(`Already saved — reusing existing slug ${result.bookmark.slug}.`);
           highlightBookmark(result.bookmark.slug);
@@ -236,16 +302,25 @@
       clearStatus();
     });
 
+    filterInput?.addEventListener('input', () => {
+      renderBookmarks(savedBookmarks);
+    });
+
     clearAllButton?.addEventListener('click', () => {
       if (window.confirm('Clear all saved bookmarks?')) {
         clearBookmarks(getBrowserStorage());
         clearError();
         clearStatus();
-        renderBookmarks([]);
+        savedBookmarks = [];
+        if (filterInput) {
+          filterInput.value = '';
+        }
+        renderBookmarks(savedBookmarks);
       }
     });
 
-    renderBookmarks(loadBookmarks(getBrowserStorage()));
+    savedBookmarks = loadBookmarks(getBrowserStorage());
+    renderBookmarks(savedBookmarks);
   }
 
   if (document.readyState === 'loading') {
