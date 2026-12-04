@@ -1,15 +1,11 @@
 ---
-// Bookmarks component (scaffold).
+// Bookmarks component.
 //
-// The markup below renders during the static build. The dynamic behavior —
-// adding a bookmark, generating a short slug, and persisting to the browser —
-// must run ONLY in the client-side <script> boundary at the bottom of this
-// file. Astro runs that script in the browser, never during the build, so
-// browser-only APIs are safe there.
-//
-// You will implement the behavior in Step 3.
+// The markup below renders during the static build. All dynamic behavior —
+// URL normalisation, base62 slug generation, and localStorage persistence —
+// runs ONLY in the client-side <script> boundary at the bottom of this file.
 ---
-<form id="add-bookmark">
+<form id="add-bookmark" novalidate>
   <div class="field">
     <label for="url">Link to save</label>
     <input
@@ -26,7 +22,9 @@
   <button type="submit">Add bookmark</button>
 </form>
 
-<p class="hint">Paste a URL and select <strong>Add bookmark</strong> to generate its short <code>mona-</code> slug.</p>
+<p id="form-error" class="form-error" role="alert" hidden></p>
+
+<p class="hint">Paste a URL (with or without <code>https://</code>) and select <strong>Add bookmark</strong> to generate its short <code>mona-</code> slug.</p>
 
 <p id="empty-state" class="empty">No bookmarks yet — add your first link above.</p>
 
@@ -35,36 +33,185 @@
   <button id="clear-all" type="button" class="clear">Clear all</button>
 </div>
 
-<ul id="bookmark-list" aria-label="Saved bookmarks" aria-live="polite">
-  <!-- Bookmarks render here in the browser. -->
-</ul>
+<ul id="bookmark-list" aria-label="Saved bookmarks" aria-live="polite"></ul>
 
 <script>
   // CLIENT-SIDE BOUNDARY — runs in the browser only.
-  //
-  // TODO (Step 3): implement the bookmarks feature here.
-  //   1. On form submit, call event.preventDefault() FIRST so the page
-  //      never reloads, then read and validate the original URL.
-  //   2. Generate a short slug with a "mona-" prefix (for example, base62
-  //      of a counter or hash → "mona-7fk2").
-  //   3. Save the original URL and its slug, then persist them in the browser.
-  //   4. Render each saved bookmark into #bookmark-list as a row (li.bookmark) with:
-  //        - the original URL as a link (.url) that opens in a new tab,
-  //        - its short slug shown as a badge (.slug), and
-  //        - a "Copy" button (.copy) that copies the slug.
-  //   5. Toggle empty vs. saved state: hide #empty-state and show #list-header
-  //      (the "Saved bookmarks" heading + "Clear all" button) once at least one
-  //      bookmark exists; reverse it when the list is empty.
-  //   6. Wire the #clear-all button to remove every saved bookmark (clear the
-  //      list, clear browser storage) after a quick confirm.
-  //   7. On page load, read the saved bookmarks from storage and render
-  //      them so the list persists across reloads.
-  //
-  // Because this code lives in a client <script>, browser storage APIs are
-  // safe to use here without breaking the static build.
-  const form = document.getElementById('add-bookmark');
-  form?.addEventListener('submit', (event) => {
-    event.preventDefault(); // keep this — stops the page from reloading
-    // Implement in Step 3.
-  });
+  import {
+    SEPARATOR,
+    addBookmark,
+    clearBookmarks,
+    loadBookmarks,
+    removeBookmark,
+    type Bookmark,
+  } from '../lib/bookmarks';
+
+  function getBrowserStorage(): Storage | null {
+    try {
+      return typeof window !== 'undefined' && 'localStorage' in window
+        ? window.localStorage
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function showError(message: string): void {
+    const errorEl = document.getElementById('form-error');
+    if (!errorEl) return;
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+  }
+
+  function clearError(): void {
+    const errorEl = document.getElementById('form-error');
+    if (!errorEl) return;
+    errorEl.textContent = '';
+    errorEl.hidden = true;
+  }
+
+  async function copySlug(slug: string, button: HTMLButtonElement): Promise<void> {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(slug);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = slug;
+        helper.setAttribute('readonly', '');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        document.execCommand('copy');
+        document.body.removeChild(helper);
+      }
+
+      button.textContent = 'Copied!';
+      button.classList.add('copied');
+      window.setTimeout(() => {
+        button.textContent = 'Copy';
+        button.classList.remove('copied');
+      }, 1500);
+    } catch {
+      button.textContent = 'Failed';
+      window.setTimeout(() => {
+        button.textContent = 'Copy';
+      }, 1500);
+    }
+  }
+
+  function renderBookmarks(bookmarks: readonly Bookmark[]): void {
+    const list = document.getElementById('bookmark-list');
+    const emptyState = document.getElementById('empty-state');
+    const listHeader = document.getElementById('list-header');
+
+    if (!list || !emptyState || !listHeader) {
+      return;
+    }
+
+    const hasBookmarks = bookmarks.length > 0;
+    emptyState.hidden = hasBookmarks;
+    listHeader.hidden = !hasBookmarks;
+
+    const fragment = document.createDocumentFragment();
+    for (const bookmark of bookmarks) {
+      const li = document.createElement('li');
+      li.className = 'bookmark';
+
+      const entry = document.createElement('div');
+      entry.className = 'bookmark-entry';
+
+      const link = document.createElement('a');
+      link.className = 'url';
+      link.href = bookmark.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = bookmark.url;
+
+      const separator = document.createElement('span');
+      separator.className = 'separator';
+      separator.textContent = SEPARATOR;
+
+      const slug = document.createElement('code');
+      slug.className = 'slug';
+      slug.textContent = bookmark.slug;
+
+      entry.append(link, separator, slug);
+
+      const actions = document.createElement('div');
+      actions.className = 'bookmark-actions';
+
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.className = 'copy';
+      copyButton.textContent = 'Copy';
+      copyButton.setAttribute('aria-label', `Copy slug ${bookmark.slug}`);
+      copyButton.addEventListener('click', () => {
+        void copySlug(bookmark.slug, copyButton);
+      });
+
+      const removeButton = document.createElement('button');
+      removeButton.type = 'button';
+      removeButton.className = 'remove';
+      removeButton.textContent = 'Remove';
+      removeButton.setAttribute('aria-label', `Remove ${bookmark.url}`);
+      removeButton.addEventListener('click', () => {
+        const next = removeBookmark(bookmark.slug, getBrowserStorage());
+        renderBookmarks(next);
+      });
+
+      actions.append(copyButton, removeButton);
+      li.append(entry, actions);
+      fragment.appendChild(li);
+    }
+
+    list.replaceChildren(fragment);
+  }
+
+  function initBookmarks(): void {
+    const form = document.getElementById('add-bookmark') as HTMLFormElement | null;
+    const urlInput = document.getElementById('url') as HTMLInputElement | null;
+    const clearAllButton = document.getElementById('clear-all');
+
+    form?.addEventListener('submit', (event) => {
+      event.preventDefault(); // Always keep first so errors never fall back to native reload.
+      try {
+        clearError();
+        const storage = getBrowserStorage();
+        const result = addBookmark(urlInput?.value ?? '', storage);
+        if (!result.ok) {
+          showError(result.error);
+          urlInput?.focus();
+          return;
+        }
+        if (urlInput) {
+          urlInput.value = '';
+          urlInput.focus();
+        }
+        renderBookmarks(result.bookmarks);
+      } catch {
+        showError('Unable to save bookmark right now. Please try again.');
+      }
+    });
+
+    urlInput?.addEventListener('input', () => {
+      clearError();
+    });
+
+    clearAllButton?.addEventListener('click', () => {
+      if (window.confirm('Clear all saved bookmarks?')) {
+        clearBookmarks(getBrowserStorage());
+        clearError();
+        renderBookmarks([]);
+      }
+    });
+
+    renderBookmarks(loadBookmarks(getBrowserStorage()));
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initBookmarks, { once: true });
+  } else {
+    initBookmarks();
+  }
 </script>
